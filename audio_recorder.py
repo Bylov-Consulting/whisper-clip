@@ -27,7 +27,7 @@ class AudioRecorder:
         self.master = master
         self.master.title("WhisperClip")
         self.master.geometry("200x150")
-        # self.master.iconbitmap('./assets/whisper_clip-centralized.ico')
+        self.master.iconbitmap(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'whisper_clip.ico'))
 
         self.is_recording = False
         self.recordings = []

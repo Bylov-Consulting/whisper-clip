@@ -1,6 +1,11 @@
 import os
 import sys
 
+# Set AppUserModelID so Windows taskbar shows our icon instead of Python's
+if sys.platform == "win32":
+    import ctypes
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("whisperclip.app")
+
 # On Windows, register NVIDIA DLL paths (cuDNN/cuBLAS) before CTranslate2 loads.
 # This MUST run before any import that could transitively load ctranslate2.
 if sys.platform == "win32":
@@ -76,7 +81,28 @@ def setup_logging(enabled):
     logger.info("Logging initialized — log file: %s", log_file)
 
 
+def check_single_instance():
+    """Ensure only one instance of WhisperClip is running using a lock file."""
+    import msvcrt
+    lock_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".whisperclip.lock")
+    # Keep the file handle alive for the process lifetime
+    lock_file = open(lock_path, "w")
+    try:
+        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(
+            0, "WhisperClip is already running.\nCheck the system tray.",
+            "WhisperClip", 0x30
+        )
+        sys.exit(1)
+    # Store on module level so the lock isn't garbage collected
+    check_single_instance._lock = lock_file
+
+
 def main():
+    check_single_instance()
+
     # Load configurations from the config file
     with open('config.json', 'r') as config_file:
         config = json.load(config_file)
