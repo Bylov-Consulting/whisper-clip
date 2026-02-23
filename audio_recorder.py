@@ -3,11 +3,12 @@ from tkinter import filedialog, messagebox
 import pyperclip
 import sounddevice as sd
 import numpy as np
-from scipy.io.wavfile import write
+from scipy.io.wavfile import write, read as wav_read
 import threading
 import queue
 import time
 import os
+import json
 import logging
 from datetime import datetime
 from whisper_client import WhisperClient
@@ -21,7 +22,7 @@ log = logging.getLogger("whisperclip")
 
 
 class AudioRecorder:
-    def __init__(self, master, model_name="turbo", shortcut="alt+shift+r", notify_clipboard_saving=True, llm_context_prefix=True, compute_type="int8"):
+    def __init__(self, master, model_name="turbo", shortcut="alt+shift+r", notify_clipboard_saving=True, llm_context_prefix=True, compute_type="int8", notification_device=None):
         self.system_platform = platform.system()
         self.output_folder = "output"
         self.master = master
@@ -36,6 +37,7 @@ class AudioRecorder:
         self.keep_transcribing = True
         self.shortcut = shortcut
         self.notify_clipboard_saving = notify_clipboard_saving
+        self.notification_device = notification_device
         self._toggle_lock = threading.Lock()
 
         # Initialize visualizer manager
@@ -190,15 +192,14 @@ class AudioRecorder:
             log.warning("No audio data recorded. Check your audio input device.")
 
     def play_notification_sound(self):
-        sound_file = './assets/saved-on-clipboard-sound.wav'
-
-        if self.system_platform == 'Windows':
-            import winsound
-            winsound.PlaySound(sound_file, winsound.SND_FILENAME)
-        elif self.system_platform == 'Darwin':  # MacOS
-            os.system(f'afplay {sound_file}')
-        else:
-            log.warning("Unsupported platform for notification sound: %s", self.system_platform)
+        sound_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'saved-on-clipboard-sound.wav')
+        try:
+            sample_rate, audio_data = wav_read(sound_file)
+            audio_data = audio_data.astype(np.float32) / 32768.0
+            sd.play(audio_data, samplerate=sample_rate, device=self.notification_device)
+            sd.wait()
+        except Exception as e:
+            log.error("Failed to play notification sound: %s", e, exc_info=True)
 
     def process_transcriptions(self):
         while self.keep_transcribing:
@@ -283,6 +284,49 @@ class AudioRecorder:
         # Use the shortcut passed during initialization
         keyboard.add_hotkey(self.shortcut, self.toggle_recording)
 
+    def _get_output_devices(self):
+        """Return list of (device_index, device_name) for output-capable devices."""
+        devices = sd.query_devices()
+        output_devices = []
+        for i, dev in enumerate(devices):
+            if dev['max_output_channels'] > 0:
+                output_devices.append((i, dev['name']))
+        return output_devices
+
+    def _set_notification_device(self, device_index):
+        """Set the notification output device and persist to config."""
+        self.notification_device = device_index
+        log.info("Notification device changed to: %s (index=%s)",
+                 sd.query_devices(device_index)['name'] if device_index is not None else "System Default",
+                 device_index)
+        try:
+            config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
+            with open(config_path, 'r') as f:
+                config = json.load(f)
+            config['notification_device'] = device_index
+            with open(config_path, 'w') as f:
+                json.dump(config, f, indent=4)
+        except Exception as e:
+            log.error("Failed to save notification device to config: %s", e)
+
+    def _build_device_menu(self):
+        """Build the notification device submenu items."""
+        output_devices = self._get_output_devices()
+
+        def make_setter(idx):
+            return lambda: self._set_notification_device(idx)
+
+        def make_checker(idx):
+            return lambda item: self.notification_device == idx
+
+        items = [
+            MenuItem('System Default', make_setter(None), checked=lambda item: self.notification_device is None),
+        ]
+        for dev_index, dev_name in output_devices:
+            items.append(MenuItem(dev_name, make_setter(dev_index), checked=make_checker(dev_index)))
+
+        return Menu(*items)
+
     def setup_system_tray(self):
         # Load the icon image from a file
         icon_image = Image.open('./assets/whisper_clip-centralized.png')
@@ -290,6 +334,7 @@ class AudioRecorder:
         # Define the menu items
         menu = Menu(
             MenuItem('Toggle Recording (' + self.shortcut + ')', self.toggle_recording),
+            MenuItem('Notification Device', self._build_device_menu()),
             MenuItem('Show Window', self.show_window, default=True, visible=False),
             MenuItem('Exit', self.exit_application)
         )

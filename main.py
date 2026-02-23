@@ -115,6 +115,7 @@ def main():
         'llm_context_prefix': True,
         'compute_type': 'int8',
         'debug_logs': False,
+        'notification_device': None,
     }
     config = {**default_config, **config}
 

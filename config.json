@@ -4,5 +4,6 @@
     "notify_clipboard_saving": true,
     "llm_context_prefix": false,
     "compute_type": "float16",
-    "debug_logs": true
+    "debug_logs": true,
+    "notification_device": 14
 }
